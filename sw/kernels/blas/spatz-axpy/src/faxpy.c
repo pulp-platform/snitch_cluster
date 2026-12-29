@@ -48,49 +48,53 @@ void faxpy_v64b(const double a, const double *x, const double *y,
 // Unrolled 64-bit AXPY: y = a * x + y
 void faxpy_v64b_unrl(const double a, const double *x, const double *y,
                      unsigned int avl) {
-    unsigned int vl;
-    const double *y2;
+    unsigned int vl1, vl2 = 0;
+    const double *y2 = y;
 
     // Stripmine and accumulate a partial vector
     do {
         // Set the vl
-        asm volatile("vsetvli %0, %1, e64, m8, ta, ma" : "=r"(vl) : "r"(avl));
+        asm volatile("vsetvli %0, %1, e64, m8, ta, ma" : "=r"(vl1) : "r"(avl));
 
         // Load vectors
-        asm volatile("vle64.v v0, (%0)" ::"r"(x));
-        asm volatile("vle64.v v8, (%0)" ::"r"(y));
+        asm volatile("vle64.v v0, (%0)" ::"r"(x) : "memory");
+        asm volatile("vle64.v v8, (%0)" ::"r"(y) : "memory");
 
         // Multiply-accumulate
         asm volatile("vfmacc.vf v8, %0, v0" ::"f"(a));
-        avl -= vl;
+        avl -= vl1;
         if (avl > 0) {
             // Set the vl
             asm volatile("vsetvli %0, %1, e64, m8, ta, ma"
-                         : "=r"(vl)
+                         : "=r"(vl2)
                          : "r"(avl));
 
             // Load vectors
-            x += vl;
-            asm volatile("vle64.v v16, (%0)" ::"r"(x));
-            y2 = y + vl;
-            asm volatile("vle64.v v24, (%0)" ::"r"(y2));
+            x += vl1;
+            asm volatile("vle64.v v16, (%0)" ::"r"(x) : "memory");
+            y2 = y + vl1;
+            asm volatile("vle64.v v24, (%0)" ::"r"(y2) : "memory");
 
             // Multiply-accumulate
             asm volatile("vfmacc.vf v24, %0, v16" ::"f"(a));
         }
 
         // Store results
-        asm volatile("vse64.v v8, (%0)" ::"r"(y));
+        if (avl > 0) {
+            asm volatile("vsetvli zero, %0, e64, m8, ta, ma" ::"r"(vl1));
+        }
+        asm volatile("vse64.v v8, (%0)" ::"r"(y) : "memory");
         if (avl > 0) {
             // Store results
-            y += vl;
-            asm volatile("vse64.v v24, (%0)" ::"r"(y));
-            avl -= vl;
+            asm volatile("vsetvli zero, %0, e64, m8, ta, ma" ::"r"(vl2));
+            asm volatile("vse64.v v24, (%0)" ::"r"(y2) : "memory");
+            avl -= vl2;
+            x += vl2;
+            y = y2 + vl2;
+        } else {
+            x += vl1;
+            y += vl1;
         }
-
-        // Bump pointers
-        x += vl;
-        y += vl;
 
     } while (avl > 0);
 }
